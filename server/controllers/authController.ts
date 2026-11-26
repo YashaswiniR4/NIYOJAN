@@ -876,34 +876,23 @@ export class AuthController {
    */
   public static async changePassword(req: Request, res: Response, next?: NextFunction): Promise<void> {
     try {
-      // 1. Resolve user identity from req.user, Bearer token, custom headers, or body
-      let uid = req.user?.uid;
-      let email = req.user?.email;
-      let role = req.user?.role;
+      // 1. Resolve identity EXCLUSIVELY from the verified JWT attached by authenticateToken.
+      // Client-supplied headers (x-niyojan-role / x-niyojan-uid / x-niyojan-email) and body
+      // identity fields are untrusted input and are never used to determine who the caller is.
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      const role = req.user?.role;
 
       if (!uid) {
-        const authHeader = req.headers.authorization;
-        if (authHeader && authHeader.startsWith('Bearer ')) {
-          const token = authHeader.split('Bearer ')[1]?.trim();
-          if (token && token !== 'null' && token !== 'undefined') {
-            try {
-              const verified = await JwtUtil.verify(token);
-              if (verified) {
-                uid = verified.uid;
-                email = verified.email;
-                role = verified.role;
-              }
-            } catch {
-              // Token invalid or expired, proceed to header fallback
-            }
-          }
-        }
-      }
-
-      if (!uid) {
-        uid = (req.headers['x-niyojan-uid'] as string) || (req.body?.uid as string);
-        email = (req.headers['x-niyojan-email'] as string) || (req.body?.email as string);
-        role = ((req.headers['x-niyojan-role'] as string) as UserRole) || 'candidate';
+        res.status(401).json({
+          success: false,
+          error: {
+            code: 'auth/unauthorized',
+            message: 'Authentication required. A valid Bearer <ID_Token> is required to change a password.'
+          },
+          timestamp: new Date().toISOString()
+        });
+        return;
       }
 
       const { currentPassword, newPassword } = req.body;

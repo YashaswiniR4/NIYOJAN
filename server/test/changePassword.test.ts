@@ -88,7 +88,7 @@ describe('AuthController.changePassword Unit & Endpoint Verification', () => {
     expect(verifyPassword(initialPass, (updated as any).passwordHash, (updated as any).passwordSalt)).toBe(false);
   });
 
-  it('2. should authenticate via Bearer token in header when req.user is undefined', async () => {
+  it('2. should reject a Bearer token when no verified identity was attached by middleware', async () => {
     const testUid = `user_bearer_${Date.now()}`;
     const testEmail = `bearer.user.${Date.now()}@example.com`;
     const initialPass = 'BearerSecret123!';
@@ -111,6 +111,8 @@ describe('AuthController.changePassword Unit & Endpoint Verification', () => {
       displayName: 'Bearer User'
     });
 
+    // The controller must never parse credentials itself; identity is only accepted
+    // from the verified req.user attached by authenticateToken.
     const { req, res, getStatus, getData } = createMockReqRes({
       headers: {
         authorization: `Bearer ${token}`
@@ -123,12 +125,15 @@ describe('AuthController.changePassword Unit & Endpoint Verification', () => {
 
     await AuthController.changePassword(req, res);
 
-    expect(getStatus()).toBe(200);
-    expect(getData().success).toBe(true);
-    expect(getData().data.updated).toBe(true);
+    expect(getStatus()).toBe(401);
+    expect(getData().error.code).toBe('auth/unauthorized');
+
+    // Password must remain unchanged
+    const untouched = await usersRepository.findById(testUid);
+    expect(verifyPassword(initialPass, (untouched as any).passwordHash, (untouched as any).passwordSalt)).toBe(true);
   });
 
-  it('3. should support demo persona fallback headers (x-niyojan-uid, x-niyojan-email)', async () => {
+  it('3. should REJECT header-only identity (x-niyojan-uid / x-niyojan-email / x-niyojan-role)', async () => {
     const testUid = `user_headers_${Date.now()}`;
     const testEmail = `headers.user.${Date.now()}@example.com`;
     const initialPass = 'HeaderSecret123!';
@@ -158,8 +163,13 @@ describe('AuthController.changePassword Unit & Endpoint Verification', () => {
 
     await AuthController.changePassword(req, res);
 
-    expect(getStatus()).toBe(200);
-    expect(getData().success).toBe(true);
+    expect(getStatus()).toBe(401);
+    expect(getData().success).toBe(false);
+    expect(getData().error.code).toBe('auth/unauthorized');
+
+    // Password must be unchanged
+    const untouched = await usersRepository.findById(testUid);
+    expect(verifyPassword(initialPass, (untouched as any).passwordHash, (untouched as any).passwordSalt)).toBe(true);
   });
 
   it('4. should reject with 401 when current password is wrong', async () => {
@@ -179,9 +189,11 @@ describe('AuthController.changePassword Unit & Endpoint Verification', () => {
     } as any);
 
     const { req, res, getStatus, getData } = createMockReqRes({
-      headers: {
-        'x-niyojan-uid': testUid,
-        'x-niyojan-email': testEmail
+      user: {
+        uid: testUid,
+        email: testEmail,
+        role: 'candidate',
+        displayName: 'Wrong Test User'
       },
       body: {
         currentPassword: 'TotallyWrongPassword123!',
@@ -198,9 +210,11 @@ describe('AuthController.changePassword Unit & Endpoint Verification', () => {
 
   it('5. should reject with 400 when new password is too short (< 6 chars)', async () => {
     const { req, res, getStatus, getData } = createMockReqRes({
-      headers: {
-        'x-niyojan-uid': 'cand_rohan_sharma',
-        'x-niyojan-email': 'rohan.sharma@example.com'
+      user: {
+        uid: 'cand_rohan_sharma',
+        email: 'rohan.sharma@example.com',
+        role: 'candidate',
+        displayName: 'Rohan Sharma'
       },
       body: {
         currentPassword: 'CandidateSecret123!',
